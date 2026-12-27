@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 独立仓库：继承平台父 POM 管理依赖版本，从本地仓库解析（D:\dev\maven_repo）。
+         构建前需先在平台仓库执行：
+           mvn -f backend/pom.xml -N install
+           mvn -f backend/sdk/pom.xml install -DskipTests -->
+    <parent>
+        <groupId>io.github.hakigithub</groupId>
+        <artifactId>gpm-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath/>
+    </parent>
+
+    <artifactId>plugin-minecraft</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>Minecraft Plugin Aggregator</name>
+    <description>我的世界（Minecraft）游戏插件聚合模块（core）</description>
+
+    <modules>
+        <module>plugin-minecraft-core</module>
+    </modules>
+
+</project>

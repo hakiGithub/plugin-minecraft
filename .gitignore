@@ -1,0 +1,21 @@
+# Maven
+target/
+*.jar
+!*/src/**/*.jar
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/src/auto-imports.d.ts
+frontend/src/components.d.ts
+.vite/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
