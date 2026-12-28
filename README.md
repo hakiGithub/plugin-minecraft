@@ -1,99 +1,170 @@
 # plugin-minecraft
 
-GamePlatform 平台的 Minecraft（我的世界 Java 版）插件。
+Minecraft（我的世界 Java 版）服务器管理插件，为 [Game Platform Manager](https://github.com/hakiGithub/game_platform_manager) 提供基于 RCON 的控制台、玩家、世界、插件/模组、配置、日志、备份与定时任务管理。
+
+## 基本信息
 
 | 项 | 值 |
 |---|---|
-| plugin.id | `plugin-minecraft` |
-| gameCode | `minecraft` |
+| `plugin.id` | `plugin-minecraft` |
+| `gameCode` | `minecraft` |
+| 插件版本 | `1.0.0` |
+| 平台登记状态 | 开发中（后端与前端功能已实现，待真实实例全面联调验收，权威状态见主仓库 `docs/plugins.md`） |
+| 通信路线 | **自建 Minecraft RCON 客户端**（TCP 25575）+ 宿主文件/命令服务面 + Modrinth HTTP API |
+| REST 前缀 | `/api/plugin/minecraft/` |
 | Java 包名 | `com.gameplatform.plugin.minecraft` |
-| API 前缀 | `/api/plugin/minecraft/` |
-| 前端前缀 | `Mc` |
+| 前端开发端口 | `3102`（`strictPort`） |
 
-> **当前状态**：MC-1 骨架（可编译、可被平台加载、可部署）。业务能力（RCON 方言客户端、玩家/世界/插件/配置/日志 API、定时任务）见 MC-2 票。
-> 调研依据：`game_platform_manger/.scratch/plugin-research-2026-12/04-minecraft.md`；接口契约：同目录 `08-shared-contract.md`。
+## 功能特性
 
-## 交付范围（MC-1）
+### 管理菜单（9 项）
 
-| 物 | 说明 |
-|---|---|
-| `plugin-minecraft-core/pom.xml` | 依赖 `gpm-plugin` / `gpm-api` / `pf4j` / `spring-boot-starter(-web)` / `jackson-databind` 全部 `provided` |
-| `plugin.properties` | 七项齐全（含 `plugin.gameCode`、`plugin.basePackage`） |
-| `MinecraftPlugin` | PF4J 入口，仅生命周期日志 |
-| `MinecraftConstants` | `GAME_CODE` / `GAME_NAME` / `VERSION` / `API_PREFIX` + 默认端口 |
-| `MinecraftExtension` | `GameEnhancementExtension` 实现；菜单 9 项严格对齐契约 §2.1；声明 `docker-compose` 部署 |
-| `deploy/MinecraftDeployConfig` | itzg/minecraft-server 的 compose 模板 + 12 项 variables 声明 |
+菜单由 `MinecraftExtension.getMenus()` 声明，前端页面与路由均已实现：
 
-## 通信路线
+| 菜单 | 路由 | 说明 |
+|---|---|---|
+| 概览 | `/dashboard` | 服务器状态、在线人数与服务器信息、RCON 连接配置与连通性测试 |
+| 控制台 | `/console` | RCON 命令下发、历史记录与协议降级（`noTerminator`）标记展示 |
+| 玩家管理 | `/players` | 在线玩家查询、OP/管理员与白名单等命令操作 |
+| 世界管理 | `/worlds` | 世界存档目录管理、世界相关操作与保存保护（`MinecraftSaveGuard`） |
+| 插件与模组 | `/plugins` | 扫描实例 `plugins/` 或 `mods/` 目录并解析 JAR 元数据（`plugin.yml` / `paper-plugin.yml` / `fabric.mod.json` / `mods.toml`），支持 Modrinth 搜索下载与本地 JAR 上传 |
+| 服务器配置 | `/settings` | `server.properties` 读写与可视化配置表单（内置键类型 schema） |
+| 日志 | `/logs` | 实例运行日志查看 |
+| 备份 | `/backups` | 实例存档备份、列表与恢复管理 |
+| 定时任务 | `/schedules` | 定时备份、定时广播、自定义命令、定时重启、自动存档 5 类定时计划管理 |
 
-**主通道 RCON（TCP 25575），Query（UDP）为可选只读通道。**
+### 平台扩展集成
 
-| 通道 | 协议/端口 | 能力 | 启用条件 | 推荐度 |
-|---|---|---|---|---|
-| **RCON** | TCP **25575** | 执行任意服务端命令（`list`/`say`/`kick`/`op`/`whitelist`/`save-all`…），返回文本 | `ENABLE_RCON=TRUE` + `RCON_PASSWORD` | ⭐⭐⭐⭐⭐ 主通道 |
-| **Query（GameSpy4）** | UDP **25566**（默认等于 `server-port`） | 只读：MOTD / 人数 / 上限 / 世界名 / **插件列表** | `ENABLE_QUERY=true` | ⭐⭐⭐⭐ 仪表盘 |
-| Server List Ping | TCP 25565 | 只读：MOTD / version / players.online / favicon | 默认开启（`enable-status`） | ⭐⭐⭐⭐ 在线探测 |
-| itzg WebSocket 控制台 | 容器内 `:80/console` | stdin 注入 + 最近 50 行日志 | `WEBSOCKET_CONSOLE=true` | ⭐⭐ 可选 |
-| stdin / named pipe | `CREATE_CONSOLE_IN_PIPE=true` | 等价 RCON 语义 | 需 `mc-send-to-console` | ⭐⭐ 兜底 |
+- **`InstanceInfoProvider`**（`MinecraftInstanceInfoProvider`）：向主平台实例列表供给实时在线人数。
+- **`ScheduledTaskHandler`**：注册上述 5 类定时任务处理器，统一走平台调度服务。
+- **`ExtensionClient` 持久化**：RCON 连接配置存储于 `McConnectionConfig`（`Strategy.SHARED`，资源名约定 `instance-{instanceId}`）；**密码只写不读**，API 仅返回 `hasRconPassword` 标记。
 
-### 为什么必须自建 RCON 客户端（不在本票范围内）
+## 通信路线：为什么自建 RCON 客户端
 
-宿主 `RconService` 按 **Source RCON（SRCDS）** 实现，而 Minecraft 在 3 个状态机细节上不同（调研 §3.2）：
+主通道是 **Minecraft RCON（TCP 25575）**，不使用宿主 `RconService`。
 
-1. **必须整包单次 write** —— MC 服务端期望每次 socket `read()` 恰好拿到一个包，否则断开连接。用缓冲流或把「命令包 + 哨兵包」合并下发会被随机踢线。
-2. **无标准双包结束哨兵** —— MC 不回吐空 `RESPONSE_VALUE`，而是回 `Unknown request 0` 文本。长输出按 **4096 UTF-16 字符**分片，宿主只读一个包 → `list`/`help`/`plugins` 必被截断。
-3. **鉴权无前置空包** —— MC 直接回 `AUTH_RESPONSE`(type 2)，失败时 id = `-1`。
+宿主 `RconService` 按 Source 引擎（SRCDS）协议实现，而 Minecraft 在三个状态机细节上不兼容：
 
-> 结论：RCON 实现归插件侧（`MinecraftRconClient`，MC-2 落地），平台层零改动。算法照抄 itzg rcon-cli 的 `Execute()`：写命令包 → 读第一个同 id 包 → **此时才**写哨兵包 → 累积直到收到哨兵回包；哨兵超时则永久降级 `noTerminator=true`。
+1. **整包单次写入**：MC 服务端期望一次 socket `read()` 恰好拿到一个完整包，缓冲流分片或合并写入"命令包 + 哨兵包"会导致随机断连。
+2. **无标准结束哨兵**：MC 不会像 SRCDS 那样回吐空 `RESPONSE_VALUE` 包，而是回 `Unknown request 0` 文本；长输出按 **4096 个 UTF-16 字符**分片，只读单包会截断 `list`/`help`/`plugins` 等输出。
+3. **鉴权响应格式**：MC 直接回 `AUTH_RESPONSE`（type 2），鉴权失败时请求 ID 为 `-1`。
 
-## 默认端口
+插件侧 `MinecraftRconClient` 参照 `itzg/rcon-cli` 的 `Execute()` 算法实现：写命令包 → 读首个同 ID 响应包 → 此时再发哨兵包 → 持续累积直到收到哨兵回包；若哨兵超时则自动降级为单包模式（`noTerminator=true`）。
 
-| 端口 | 协议 | 用途 | 是否映射到宿主 |
-|---|---|---|---|
-| **25565** | TCP **+ UDP** | Java 版游戏端口（SLP 也在 TCP 上） | ✅ 两个协议都要映射 |
-| **25566** | UDP | Query 查询端口（协议默认等于 25565） | ✅ |
-| **25575** | TCP | RCON | ❌ **刻意不映射**（明文协议 + 最高权限） |
-| 19132 | UDP | 基岩版 BDS 端口 —— **一期不纳入** | — |
+连接时由插件后端（`MinecraftRconService`）通过 TCP Socket 直连 `McConnectionConfig` 中配置的 `host:port`：
 
-`defaultPorts` 与 `games/minecraft.yml` 一致：`game: 25565 / query: 25566 / rcon: 25575`。
+- 默认 RCON 端口 `25575`，默认连接超时 5s、命令超时 8s。
+- `McConnectionConfig` 中的 `queryPort` / `enableQuery` 字段目前**仅保存、未启用 Query 探测**；在线玩家主要通过 RCON `list` 命令查询并做多代输出格式正则回退解析，解析失败返回"未知"（`null`）而非误报 0 人。
 
-## 部署要点（`MinecraftDeployConfig`）
+## 部署配置（`MinecraftDeployConfig`）
 
-模板已按调研 §1.6(2) 的元数据缺陷清单逐条修正：
+插件通过 `getDeployConfigs()` 声明 `docker-compose` 部署模板，基于 `itzg/minecraft-server` 镜像：
 
-- **只挂 `/data`** —— `/config`、`/mods`、`/plugins` 在 itzg 镜像里都不存在，它们是 `/data` 的子目录；单独挂载会让世界落进容器临时层。
-- **显式设 `RCON_PASSWORD`** —— 不设时 itzg 每次启动随机生成新密码，平台将永久连不上控制台。该变量 `required=true`、`type=password`。
-- **25565 同时映射 TCP 与 UDP** —— Query 是 UDP，只映射 TCP 会拿不到任何查询响应。
-- **RCON 不映射到宿主**，插件经 docker 网络访问 25575。
-- 默认 `TYPE=PAPER`（社区事实标准）；`VERSION=1.21.11`（见下方已知限制）。
+- **只挂载 `/data`**：`/config`、`/mods`、`/plugins` 在 itzg 镜像中都是 `/data` 的子目录，单独挂载会让世界存档落进容器临时层。
+- **必须显式设置 `RCON_PASSWORD`**：不设时 itzg 每次启动随机生成新密码，平台将无法连接控制台。该变量声明为 `required=true`、`type=password`。
+- **端口映射**：游戏端口 `25565` 需**同时映射 TCP 与 UDP**；默认类型 `TYPE=PAPER`。
+- **RCON 端口 25575**：模板默认**不映射到宿主机**（RCON 为明文协议且权限极高）。若插件后端与游戏容器不在同一 Docker 网络内直连，请在连接配置中填写平台后端实际可达的 `host` 与映射端口，并确保仅在受信内网开放。
 
-## 构建
+平台内置游戏元数据 `games/minecraft.yml` 保留默认端口：`game: 25565`、`query: 25566`、`rcon: 25575`。
 
-前置：平台 SDK 已安装到本地仓库（`D:\dev\maven_repo`，由 `~/.m2/settings.xml` 指定）。
+## 构建与测试
+
+### 环境要求
+
+- JDK 17+、Maven 3.8+、Node.js 18+
+- 本仓库聚合 POM 继承 `io.github.hakigithub:gpm-parent:1.0.0-SNAPSHOT`，首次构建前先安装平台父 POM 与 SDK：
+
+  ```powershell
+  mvn -f ..\game_platform_manger\backend\pom.xml -N install
+  mvn -f ..\game_platform_manger\backend\sdk\pom.xml install -DskipTests
+  ```
+
+### 构建与打包
+
+前端构建直接输出到后端资源目录 `plugin-minecraft-core/src/main/resources/ui/`，随后 `mvn package` 自动将其打入 JAR：
 
 ```powershell
-# 编译（必须 EXIT=0）
-mvn -B -o -f plugin-minecraft/pom.xml -DskipTests compile
+# 1. 构建前端（可选类型检查 npm run typecheck）
+Push-Location frontend
+npm install
+npm run build
+Pop-Location
 
-# 单元测试（零失败）
-mvn -B -o -f plugin-minecraft/pom.xml test
+# 2. 运行后端测试
+mvn test
 
-# 打包 → plugin-minecraft-core/target/plugin-minecraft-core-1.0.0.jar
-mvn -B -o -f plugin-minecraft/pom.xml -DskipTests package
+# 3. 打包插件 JAR
+mvn clean package -DskipTests
 ```
 
-产物 JAR 内含 `META-INF/MANIFEST.MF`（PF4J `Plugin-Id`/`Plugin-Class` 等五项）、`plugin.properties` 与 `META-INF/extensions.idx`，可直接放进平台的 `backend/plugins/` 加载。
+**构建产物**：`plugin-minecraft-core/target/plugin-minecraft-core-1.0.0.jar`。
 
-## 已知限制
+产物 JAR 内包含 PF4J `MANIFEST.MF` 条目、根目录 `plugin.properties` 与 `META-INF/extensions.idx`（由 PF4J 注解处理器生成，**切勿在编译插件中显式配置 `annotationProcessorPaths` 覆盖默认处理器发现**，否则扩展点会静默丢失）。前端冒烟测试可运行 `cd frontend; npm run smoke`。
 
-1. **版本号体系已换 CalVer**：Mojang 自 2025-12-16 起改用 `年.掉落.补丁`，最新正式版为 **26.4.1**（2026-12-17）。默认值取 `1.21.11` 是因为**生态最全**；26.1+ 要求 **Java 25**（平台元数据的 `dependencies.java` 若写 `>=17` 已严重偏低），且世界存档格式被彻底重构（`DIM-1`/`DIM1` → `dimensions/minecraft/*`，`playerdata` → `players/data`），任何直接读玩家 NBT / 白名单的代码必须按版本分叉。
-2. **`list` 输出格式有三代**，单条正则只能匹配一代：`There are 2/20 players online:`（< 1.20.3）、`There are 2 of a max of 20 players online:`（1.20.3 ~ 26.1）、`There are 2 out of maximum 20 players online.`（Paper 26.2+）。必须多正则 fallback，**解析失败应返回 null 而不是 0**。
-3. **命令执行成功无法靠返回值判定**：`say`、`whitelist add`、`op` 都可能返回空串，且「命令不存在」也不会报错（wiki 原文：*there's no way of detecting unknown commands*）。
-4. **`server.properties` 被服务端启动时重写**：注释会丢失，且所有值在文件里都是字符串，类型由键决定 —— 可视化表单必须内置键 → 类型 schema 表，不能从文件推断。`online-mode` 变更属高危，需二次确认。
-5. **`ops.json` / `whitelist.json` 的「文件 vs 命令」双写不一致**：手工改文件后不 reload，服务端内存仍是旧列表；必须按版本分叉。
-6. **RCON 字符集**：发送/接收用 UTF-8（中文 MOTD/玩家名往返正确），但对 `§` 颜色码（byte `0xA7`）需容错，解码异常回退 ISO-8859-1。
-7. **Query 的 token 30 秒全局失效**且绑定客户端 IP:端口；token 错误时服务端**不回包**，只能靠超时判断。`full` 响应有 **5 秒缓存**。
-8. **Paper 官方 API v2 已下线**（`api.papermc.io/v2` → HTTP 410 Gone），新地址为 `https://fill.papermc.io/v3/`。任何照抄旧教程的插件/模组下载集成会直接失败。
-9. **基岩版（BDS）不纳入一期**：UDP 19132，**无 RCON**、无 GameSpy Query，仅 stdin + RakNet ping；平台原 `mcb.yml` 的端口配置整组错误。
-10. **Waterfall 已 EOL**，不应推荐；代理用 Velocity。
-11. **前端未交付**（MC-3）：`getIcon()` 指向的 `assets/icon.png` 与 `getFrontendEntry()` 指向的 `index.html` 暂不存在于 JAR 内。两者都是宿主侧的软引用（仅拼 URL），不影响插件加载与部署，但插件菜单在 UI 上会白屏，直到前端票交付 `src/main/resources/ui/`。
+### GitHub Actions 自动构建
+
+仓库内置 [`.github/workflows/build.yml`](.github/workflows/build.yml)。push 到 `main`/`master`、Pull Request 或手动触发时，CI 会检出公开的主仓库源码安装 SDK，构建前端、运行单元测试并执行 `mvn clean package`，最后把 `plugin-minecraft-core/target/plugin-minecraft-core-1.0.0.jar` 作为 Artifact `plugin-minecraft-jar` 上传（保留 30 天）；推送 `v*` 标签时还会创建 GitHub Release 并附上 JAR。
+
+下载 Artifact 后放入主平台 `game_platform_manger/backend/plugins/`（或用 `scripts/deploy-plugin.sh` 热部署），即可在「插件扩展台」加载。
+
+## 部署与热更新
+
+### 手动部署
+
+将 `plugin-minecraft-core-1.0.0.jar` 放入主平台 `backend/plugins/` 目录并启动平台。
+
+### 热部署（免重启后端）
+
+在主平台仓库（`game_platform_manger`）的 Git Bash 环境中执行：
+
+```bash
+PLUGIN_ID=plugin-minecraft JAR_NAME=plugin-minecraft-core-1.0.0.jar \
+  bash scripts/deploy-plugin.sh --skip-build \
+    --jar "D:/program/ai/gpm-workspace/plugin-minecraft/plugin-minecraft-core/target/plugin-minecraft-core-1.0.0.jar"
+```
+
+## 前端开发调试
+
+```powershell
+Set-Location frontend
+npm run dev    # http://localhost:3102（strictPort），/api 代理到主平台 http://localhost:8080
+```
+
+- dev 模式无宿主实例上下文，使用 `http://localhost:3102/?instanceId=<实例ID>` 指定实例。
+- Wujie 模式由主应用注入 `instanceId` 与 token（hash 路由）。
+- `getMenus()` 声明与 `frontend/src/router/index.ts` 的路由 path 必须一致。
+
+## 项目结构
+
+```text
+plugin-minecraft/
+├── pom.xml                                # 聚合 POM（继承 gpm-parent，version 1.0.0）
+├── plugin-minecraft-core/                 # PF4J 插件后端
+│   └── src/
+│       ├── main/java/com/gameplatform/plugin/minecraft/
+│       │   ├── MinecraftPlugin.java       # PF4J 入口
+│       │   ├── MinecraftExtension.java    # 扩展点实现、9 项菜单与部署声明
+│       │   ├── controller/                # 11 个业务控制器与异常映射
+│       │   ├── rcon/                      # MinecraftRconClient 与数据包编解码
+│       │   ├── service/                   # RCON 语义、玩家、世界、插件/Modrinth、配置、备份、日志、调度服务
+│       │   ├── extension/                 # McConnectionConfig 持久化模型
+│       │   ├── schedule/                  # 5 类定时任务 Handler
+│       │   └── deploy/                    # MinecraftDeployConfig（compose 模板）
+│       └── resources/plugin.properties
+└── frontend/                              # Vue 3 + Vite + Element Plus 子应用（9 个业务页面）
+```
+
+## 已知限制与版本注意事项
+
+1. **游戏版本 CalVer 与 Java 要求**：Mojang 自 2025-12 起改用 `年.掉落.补丁` 版本号，26.1+ 要求 Java 25，且存档目录结构（如 `DIM-1`/`DIM1` → `dimensions/minecraft/*`、`playerdata` → `players/data`）有重大调整。部署模板默认 `VERSION` 取生态兼容性较好的 `1.21.11`，直接解析 NBT 或存档文件的逻辑需按版本分叉。
+2. **`list` 输出多代格式并存**：`< 1.20.3`、`1.20.3 ~ 26.1` 与 Paper `26.2+` 的玩家数文本不同，插件已做多正则回退，但未来新版本若再改格式需同步维护。
+3. **命令成功无可靠回执**：部分命令（如 `say`、`whitelist add`）成功时返回空串，命令不存在也可能不报错，不能仅凭返回文本判成败。
+4. **`server.properties` 被启动重写**：游戏启动会重排并丢失注释，且文件内所有值都是字符串，配置表单需依赖内置键 → 类型 schema 而非从文本推断；修改 `online-mode` 属于高危操作。
+5. **`ops.json` / `whitelist.json` 双写一致性**：直接改文件后必须执行重载或命令同步，否则服务端内存列表仍是旧值。
+6. **RCON 编码容错**：默认 UTF-8 收发，遇到 Minecraft 颜色码 `§`（`0xA7`）等非 UTF-8 字节时需回退 ISO-8859-1 解码。
+7. **Paper API 迁移**：Paper 官方旧下载 API `api.papermc.io/v2` 已下线（HTTP 410），相关 Paper 构建下载集成需使用新端点（插件市场走 Modrinth API，不受影响）。
+8. **不含基岩版（BDS）与旧代理**：本插件面向 Java 版（TCP 25565），不支持基岩版 UDP 19132（无 RCON）；代理端推荐 Velocity（Waterfall 已 EOL）。
+
+## 许可证
+
+本仓库暂未附带 `LICENSE` 文件，默认保留所有权利。
